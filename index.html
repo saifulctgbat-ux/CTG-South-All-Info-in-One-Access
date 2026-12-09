@@ -6357,7 +6357,14 @@ function renderBpMonthSummary(){
     if(vf) for(var vbi = 0; vbi < nvb; vbi++){ if(isWF(vf[3 * nvb + vbi])) any = true; }
     var sxr = sox ? sox.rows[String(code).trim().toUpperCase()] : null;
     if(sxr && isWF(sxr[soxI])) any = true;
-    if(!any) return;                       // partner has no status at all this month → not counted
+    // A partner that holds a target this month is still a partner of the location even when Excel shows #N/A
+    // (no Winner/Failure status yet); it only counts in "Number Of Partner", never in the Winner % denominators.
+    var hasTgt = false;
+    if(f) for(var ti = 0; ti < nb; ti++){ if(f[ti] !== null && f[ti] !== undefined && f[ti] !== '') hasTgt = true; }
+    if(vf) for(var tj = 0; tj < nvb; tj++){ if(vf[tj] !== null && vf[tj] !== undefined && vf[tj] !== '') hasTgt = true; }
+    var vtg = r['Volume Target'];
+    if(vtg !== null && vtg !== undefined && vtg !== '' && !isNaN(Number(vtg))) hasTgt = true;
+    if(!any && !hasTgt) return;            // partner has neither a status nor a target this month → not counted
     seen[code] = true;
 
     var loc = r['TSA Location'];
