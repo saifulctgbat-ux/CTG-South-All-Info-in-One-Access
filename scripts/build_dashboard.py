@@ -85,26 +85,54 @@ def rows_of(wb, startswith):
 
 
 # ──────────────────────────────────────────────────────────────── block builders
-def tva_month_groups(hdr):
-    """Find (month, col_target, col_stt, col_ach, col_status) groups in the TVA sheet header row."""
+TVA_TARGET_HDR = re.compile(r"target\s+for\s+([A-Za-z]+'\d\d)", re.I)
+
+
+def tva_month_groups(hdr, rows=None):
+    """Find (month, col_target, col_stt, col_ach, col_status) groups in the TVA sheet header row.
+
+    A group starts at any header of the form '<Total|AWAP|...> Target For <Month>'Yy'
+    (Nov'26 uses 'AWAP Target For Nov'26'), followed by STT, Achievement, Status columns.
+    If `rows` (data rows) is given, months with NO actual (STT) value in any row are skipped:
+    a month whose target is pre-filled but not yet reported (e.g. Dec'26 early) must not
+    become the dashboard's 'latest month'. It appears automatically once STT values exist."""
     groups = []
     i = 0
     while i < len(hdr):
-        h = hdr[i] or ""
-        if h.replace("\n", " ").strip().lower().startswith("total target"):
-            mk = month_key(h.split("For", 1)[-1].strip())
+        h = (hdr[i] or "").replace("\n", " ")
+        m = TVA_TARGET_HDR.search(h)
+        if m:
+            mk = month_key(m.group(1))
             groups.append((mk, i, i + 1, i + 2, i + 3))
             i += 4
         else:
             i += 1
+    if rows is not None:
+        keep = []
+        for g in groups:
+            if any((num(r[g[2]]) or 0) > 0 for r in rows if len(r) > g[2]):
+                keep.append(g)
+        groups = keep
     return groups
+
+
+def tva_target_labels(hdr, rows):
+    """{month: 'AWAP Target'} for months whose header is not the usual 'Total Target' (e.g. 'AWAP Target For Nov'26')."""
+    out = {}
+    for mk, ct, *_ in tva_month_groups(hdr, rows):
+        h = re.sub(r"\s+", " ", str(hdr[ct] or "")).strip()
+        m = re.match(r"(.*?)\s*target\s+for\b", h, re.I)
+        pre = (m.group(1) if m else "").strip()
+        if pre and pre.lower() != "total":
+            out[mk] = pre + " Target"
+    return out
 
 
 def build_tva(wb):
     """TSA_TVA_DATA : [{tsaId, months:[{month,target,stt,ach,status}]}]  (2 dp, ach in %)"""
     rows = rows_of(wb, "TSA Wise Target Vs")
     hdr = rows[1]
-    groups = tva_month_groups(hdr)
+    groups = tva_month_groups(hdr, rows[2:])
     out = []
     for r in rows[2:]:
         tsa = s(r[4])
@@ -128,7 +156,7 @@ def build_data(wb):
     """DATA : channel-outlet rows joined with TVA rows (1 dp), + final CTG South total row."""
     ch = rows_of(wb, "TSA Wise By")
     tv = rows_of(wb, "TSA Wise Target Vs")
-    groups = tva_month_groups(tv[1])
+    groups = tva_month_groups(tv[1], tv[2:])
     by_loc = {s(r[3]): r for r in tv[2:] if s(r[3])}
     total_tv = next(r for r in tv[2:] if not s(r[3]) and s(r[1]) == "CTG South")
     keys = ["Silver", "Gold", "Platinum", "Partner", "RCC", "BCC", "TRC", "Progoti", "GT", "Total Outlet"]
@@ -306,7 +334,11 @@ def bp_groups(rows):
         end = starts[k + 1] if k + 1 < len(starts) else n
         low = h.lower()
         if low.startswith("super over"):
-            out.setdefault("_super", {})["cols"] = list(range(c, end))
+            # Several Super Over campaigns exist (Aug payout, Sep, Nov, Dec ...) with different layouts.
+            # Keep each one under its month; build_bp() reads only SUPER_OVER_MONTH (what the HTML shows).
+            smk = month_key(h, short=True)
+            out.setdefault("_super_by_month", {})[smk] = list(range(c, end))
+            out.setdefault("_super_hdr", {})[smk] = h
             continue
         mk = month_key(h, short=True)
         if "remaining" in low:
@@ -334,9 +366,16 @@ def bp_groups(rows):
             lab = str(sub[cc] or "").strip()
             lab = "Total" if lab.lower().startswith("total") else lab
             cols.append((lab, cc))
-        out.setdefault(mk, {}).setdefault(scope, {})[metric] = cols
+        slot = out.setdefault(mk, {}).setdefault(scope, {})
+        if metric in slot:           # same month/metric appears again (Dec'26: B&H block, then LS block) -> append brands
+            slot[metric] = slot[metric] + cols
+        else:
+            slot[metric] = cols
     return out
 
+
+# Month whose Super Over campaign the HTML displays (const BP_SUPER_OVER_MONTH in index.html). main() re-reads it from the HTML.
+SUPER_OVER_MONTH = "Sep'26"
 
 TILL_RE = re.compile(r"Till\s+(\d+(?:st|nd|rd|th)\s+[A-Za-z]+'\d\d)", re.I)
 
@@ -349,7 +388,7 @@ def bp_till_dates(rows):
         if m:
             mk = month_key(m.group(1).split(" ", 1)[1], short=True)
             if mk and mk not in out:
-                out[mk] = m.group(1)
+                out[mk] = re.sub(r"^0+(?=\d)", "", m.group(1))     # '07th Dec'26' -> '7th Dec'26' 
     return out
 
 
@@ -448,7 +487,7 @@ def build_bp(wb):
             if rem and m == "Aug'26":
                 rec["Remaining"] = num(r[rem[0][1]])
             records.append(rec)
-        sc = G.get("_super", {}).get("cols")
+        sc = G.get("_super_by_month", {}).get(SUPER_OVER_MONTH)
         if sc:
             t, stt, remn, ap = (num(r[c]) for c in sc[:4])
             if t is not None:
@@ -458,7 +497,35 @@ def build_bp(wb):
                     remn = t - (stt or 0)
                 super_over[code] = {"target": t, "stt": stt, "remaining": remn, "achPct": ap,
                                     "winnerStatus": "Winner" if ap is not None and ap >= 1 else "Failure"}
-    return {"BP_RECORDS_SOURCE": records, "BP_MEMO_SPLIT_AUG": split_aug, "BP_SUPER_OVER": super_over,
+    # Generic Super Over tables for months other than SUPER_OVER_MONTH (Nov'26 Placement/Repeat memo, Dec'26 P Volume ...).
+    # {month: {"cols":[{"l":label,"t":num|pct|status|text}], "rows":{OUTLET_CODE:[values...]}}}
+    so_extra = {}
+    for smk, scols in G.get("_super_by_month", {}).items():
+        if smk == SUPER_OVER_MONTH or G["_super_hdr"][smk].lower().startswith("super over payout"):
+            continue
+        cdef = []
+        for c in scols:
+            lab = re.sub(r"\s+", " ", str(rows[2][c] or "")).strip()
+            lab = re.sub(r"\s*\(Super Over\)", "", lab, flags=re.I).strip()
+            low = lab.lower()
+            typ = "pct" if "%" in low else "status" if "winner" in low else "text" if "status" in low else "num"
+            cdef.append({"l": lab, "t": typ})
+        srows = {}
+        for r in data:
+            vals = []
+            for c, d in zip(scols, cdef):
+                v = r[c]
+                if isinstance(v, str) and v.strip().startswith("#"):    # Excel errors (#N/A, #DIV/0!) -> blank
+                    v = None
+                if d["t"] == "num" or d["t"] == "pct":
+                    vals.append(_r6(num(v)) if num(v) is not None else (s(v) or ""))
+                else:
+                    vals.append(s(v) or "")
+            if any(x not in (None, "") for x in vals):
+                srows[s(r[4]).strip().upper()] = vals
+        if srows:
+            so_extra[smk] = {"cols": cdef, "rows": srows}
+    return {"BP_SO_EXTRA": so_extra, "BP_RECORDS_SOURCE": records, "BP_MEMO_SPLIT_AUG": split_aug, "BP_SUPER_OVER": super_over,
             "BP_MEMO_BY_MONTH": by_month, "BP_MONTH_BRAND_CONFIG": brand_cfg,
             "BP_VOL_BRAND_CONFIG": vol_cfg, "BP_VOL_BY_MONTH": vol_by_month, "BP_TILL_DATES": till_dates}
 
@@ -504,7 +571,7 @@ def js_pw(rows):
 # ──────────────────────────────────────────────────────────────── writer
 JSON_BLOCKS = ["DATA", "TSA_TVA_DATA", "PL_ROWS", "YLP_RAW", "KPI_RECORDS_SOURCE", "BP_RECORDS_SOURCE",
                "BP_MEMO_SPLIT_AUG", "BP_SUPER_OVER", "BP_MEMO_BY_MONTH", "BP_MONTH_BRAND_CONFIG",
-               "BP_VOL_BRAND_CONFIG", "BP_VOL_BY_MONTH", "BP_TILL_DATES"]
+               "BP_VOL_BRAND_CONFIG", "BP_VOL_BY_MONTH", "BP_TILL_DATES", "BP_SO_EXTRA", "TVA_TARGET_LABELS"]
 DEC = json.JSONDecoder()
 
 
@@ -529,7 +596,9 @@ def replace_literal_block(html, name, open_pat, new_text):
 
 def build_all(wb):
     bp = build_bp(wb)
+    _tv = rows_of(wb, "TSA Wise Target Vs")
     vals = {"DATA": build_data(wb), "TSA_TVA_DATA": build_tva(wb), "PL_ROWS": build_pl(wb),
+            "TVA_TARGET_LABELS": tva_target_labels(_tv[1], _tv[2:]),
             "YLP_RAW": build_ylp(wb), "KPI_RECORDS_SOURCE": build_kpi(wb), **bp}
     lit = {"DIST_DATA": ("\\{", js_dist(build_dist(wb))),
            "BA_SHEET_DATA": ("\\{", js_ba(build_ba(wb))),
@@ -561,9 +630,13 @@ def main():
         a.xlsx = str(found[0])
     print(f"Excel: {a.xlsx}")
     wb = openpyxl.load_workbook(a.xlsx, data_only=True)
+    html = Path(a.html).read_text(encoding="utf-8")
+    global SUPER_OVER_MONTH
+    mso = re.search(r'const\s+BP_SUPER_OVER_MONTH\s*=\s*"([^"]+)"', html)
+    if mso:
+        SUPER_OVER_MONTH = mso.group(1)       # keep script and HTML in sync automatically
     vals, lit = build_all(wb)
     sanity(vals, lit)
-    html = Path(a.html).read_text(encoding="utf-8")
     report = []
     for name in JSON_BLOCKS:
         html, changed = replace_json_block(html, name, vals[name])
