@@ -100,3 +100,11 @@ pip install playwright && playwright install chromium && python scripts/smoke_te
 Upload this folder (or the repo) and say: "Read HANDOFF.md and continue". Remaining work = §5 only.
 Workflow for each new Excel: `--check` → read which blocks change → verify those sheets' headers against §4 → fix the script
 only where a header pattern is new → rebuild → diff old/new blocks → smoke test → update §2 and §6 here.
+
+## Dist. View — "BATB PDA" table (Dec'26)
+- Source: Excel sheet `Distribution Overview`, the table under the BAT block (header `Region | Area | House | Territory | Point | DSS | Sq Km | Per Sq Km`).
+- Script: `build_pda()` -> `const DIST_PDA` in index.html (auto-updated by the GitHub Action like the other blocks).
+- HTML: panel `#distPdaPanel` / `renderDistPda()`; shown for "All Companies" and "BAT" only. "Per Sq Km" is displayed rounded to a whole number.
+
+## ByPartner "Number Of Partner" (Dec'26 fix)
+- A partner with a target but `#N/A` status (3 outlets in Dec'26) is now counted in "Number Of Partner"; Winner % denominators are unchanged.

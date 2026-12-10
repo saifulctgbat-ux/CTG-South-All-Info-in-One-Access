@@ -1693,6 +1693,14 @@
     .dist-cmp-table td{padding:9px 4px;border-bottom:1px solid var(--border);text-align:right;font-variant-numeric:tabular-nums;}
     .dist-cmp-table td:first-child{text-align:left;font-weight:700;}
     .dist-cmp-table tr:last-child td{border-bottom:none;}
+    .dist-pda-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:10px;}
+    .dist-pda-table{width:100%;min-width:600px;border-collapse:collapse;font-size:11.5px;}
+    .dist-pda-table th{
+      font-size:10.5px;font-weight:700;color:var(--text-dim);text-align:center;
+      padding:8px 6px;border:1px solid var(--border);background:var(--overlay-08);white-space:nowrap;
+    }
+    .dist-pda-table td{padding:6px 5px;border:1px solid var(--border);text-align:center;white-space:nowrap;}
+    .dist-pda-table td.num{font-variant-numeric:tabular-nums;}
     .dist-co-badge{
       display:inline-block;padding:2px 7px;border-radius:100px;
       font-size:10px;font-weight:700;margin-bottom:2px;
@@ -1755,6 +1763,15 @@
       <div><div class="dist-feature-title">Company Comparison</div><div class="dist-feature-sub">Full breakdown across all 4 companies</div></div>
     </div>
     <table class="dist-cmp-table" id="distCmpTable"></table>
+  </div>
+
+  <!-- BATB PDA (Excel: Distribution Overview > Region / Area / House / Territory / Point / DSS / Sq Km / Per Sq Km) -->
+  <div class="dist-feature" id="distPdaPanel">
+    <div class="dist-feature-head">
+      <div class="dist-feature-icon" style="background:rgba(10,132,255,0.15);">📍</div>
+      <div><div class="dist-feature-title">BATB PDA</div><div class="dist-feature-sub" id="distPdaSub">House · Territory · Point wise DSS coverage</div></div>
+    </div>
+    <div class="dist-pda-wrap"><table class="dist-pda-table" id="distPdaTable"></table></div>
   </div>
 
   <div style="height:8px;"></div>
@@ -2750,6 +2767,7 @@ const DIST_DATA = {
   JTI: { distributors:2, routeCount:118, sectionCount:241, outletCount:16612, logisticsCount:124 },
   PMI: { distributors:2, routeCount:12, sectionCount:30, outletCount:1985, logisticsCount:12 },
 };
+const DIST_PDA = [["Chittagong", "CTG South", "M/S Al-Amin Store", "Cox's Bazar-1", "Cox's Bazar", 2592, 120, 21.6], ["Chittagong", "CTG South", "M/S Al-Amin Store", "Cox's Bazar-1", "Hnila", 673, 85, 7.9176], ["Chittagong", "CTG South", "M/S Al-Amin Store", "Cox's Bazar-1", "Moheshkhali", 1281, 360, 3.5583], ["Chittagong", "CTG South", "M/S Al-Amin Store", "Cox's Bazar-1", "Ramu", 965, 395, 2.443], ["Chittagong", "CTG South", "M/S Al-Amin Store", "Cox's Bazar-1", "Teknaf", 1296, 390, 3.3231], ["Chittagong", "CTG South", "M/S Al-Amin Store", "Cox's Bazar-1", "Ukhia", 1714, 261, 6.567], ["Chittagong", "CTG South", "M/S Al-Amin Store", "Cox's Bazar-2", "Chakaria", 3285, 670, 4.903], ["Chittagong", "CTG South", "M/S Al-Amin Store", "Cox's Bazar-2", "Eidgah", 1060, 52, 20.3846], ["Chittagong", "CTG South", "M/S Al-Amin Store", "Cox's Bazar-2", "Lama", 592, 1250, 0.4736], ["Chittagong", "CTG South", "M/S Al-Amin Store", "Cox's Bazar-2", "Lohagara (CTG)", 1487, 259, 5.7413], ["Chittagong", "CTG South", "MAQ Distribution", "Kotwali (CTG)", "Dewanhat", 3277, 20, 163.85], ["Chittagong", "CTG South", "MAQ Distribution", "Kotwali (CTG)", "Rahattar Pul", 1393, 9, 154.7778], ["Chittagong", "CTG South", "MAQ Distribution", "Patiya", "Anwara", 1102, 183, 6.0219], ["Chittagong", "CTG South", "MAQ Distribution", "Patiya", "Bandarban (MAQ)", 570, 1255, 0.4542], ["Chittagong", "CTG South", "MAQ Distribution", "Patiya", "Banshkhali", 1268, 235, 5.3957], ["Chittagong", "CTG South", "MAQ Distribution", "Patiya", "Boalkhali", 900, 145, 6.2069], ["Chittagong", "CTG South", "MAQ Distribution", "Patiya", "Chambol", 885, 157, 5.6369], ["Chittagong", "CTG South", "MAQ Distribution", "Patiya", "Keranihat (MAQ)", 2113, 282, 7.4929], ["Chittagong", "CTG South", "MAQ Distribution", "Patiya", "Khanhat (MAQ)", 1102, 202, 5.4554], ["Chittagong", "CTG South", "MAQ Distribution", "Patiya", "Patiya", 1069, 186, 5.7473], ["Chittagong", "CTG South", "MAQ Distribution", "Patiya", "Shantirhat", 913, 159, 5.7421]];
 const DIST_CO_COLORS = { BAT:'#0a84ff', AKTC:'#30d158', JTI:'#ff6b35', PMI:'#bf5af2', ALL:'#d4af37' };
 let distActiveCo = 'ALL';
 let distOutletDonutChart = null;
@@ -2911,6 +2929,24 @@ function renderDistOverview(){
         <td style="color:var(--gold)">${totalRow.logisticsCount}</td>
       </tr>
     </tbody>`;
+  renderDistPda(co);
+}
+
+// BATB PDA table (BAT point list from the Excel 'Distribution Overview' sheet); shown for All Companies / BAT only
+function renderDistPda(co){
+  const panel = document.getElementById('distPdaPanel');
+  if(!panel) return;
+  const rows = (typeof DIST_PDA !== 'undefined' && DIST_PDA) ? DIST_PDA : [];
+  if(!rows.length || !(co === 'ALL' || co === 'BAT')){ panel.style.display = 'none'; return; }
+  panel.style.display = '';
+  const esc = v => String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const n0  = v => (v == null || v === '' || isNaN(Number(v))) ? '' : Math.round(Number(v)).toLocaleString('en-US');
+  document.getElementById('distPdaSub').textContent = rows.length + ' points · DSS · Sq Km · Per Sq Km';
+  document.getElementById('distPdaTable').innerHTML =
+    '<thead><tr><th>Region</th><th>Area</th><th>House</th><th>Territory</th><th>Point</th><th>DSS</th><th>Sq Km</th><th>Per Sq Km</th></tr></thead><tbody>' +
+    rows.map(r => '<tr>' + [0,1,2,3,4].map(i => '<td>' + esc(r[i]) + '</td>').join('') +
+      '<td class="num">' + n0(r[5]) + '</td><td class="num">' + n0(r[6]) + '</td><td class="num">' + n0(r[7]) + '</td></tr>').join('') +
+    '</tbody>';
 }
 
 // init company filter buttons for Distribution Overview
